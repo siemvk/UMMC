@@ -2,3 +2,4 @@ UMMC
 *.app
 dist/
 .DS_Store
+*.zip
