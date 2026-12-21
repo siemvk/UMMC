@@ -3,6 +3,7 @@ package gui
 import (
 	"UMMC/help"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -28,7 +29,9 @@ var VanillaMod = help.ModRecord{
 type ModsView struct {
 	window     fyne.Window
 	logger     *ActivityLogger
+	game       string
 	container  *fyne.Container
+	headerText *widget.Label
 	modList    *widget.List
 	mods       []help.ModRecord
 	selectedID int
@@ -44,16 +47,36 @@ type ModsView struct {
 	deleteBtn       *widget.Button
 }
 
-func NewModsView(win fyne.Window, logger *ActivityLogger) *ModsView {
+func vanillaModForGame(game string) help.ModRecord {
+	return help.ModRecord{
+		ID:    VanillaModID,
+		Name:  help.GameDisplayName(game) + " (Original)",
+		Maker: "Toby Fox",
+		Base:  "Vanilla",
+		Game:  help.NormalizeGame(game),
+	}
+}
+
+func NewModsView(win fyne.Window, logger *ActivityLogger, game string) *ModsView {
 	mv := &ModsView{
 		window:     win,
 		logger:     logger,
+		game:       help.NormalizeGame(game),
 		selectedID: VanillaModID,
 	}
 
 	mv.buildUI()
 	mv.Refresh()
 	return mv
+}
+
+func (mv *ModsView) SetGame(game string) {
+	mv.game = help.NormalizeGame(game)
+	mv.selectedID = VanillaModID
+	if mv.headerText != nil {
+		mv.headerText.SetText("Installed " + help.GameDisplayName(mv.game) + " Mods")
+	}
+	mv.Refresh()
 }
 
 func (mv *ModsView) Container() *fyne.Container {
@@ -67,9 +90,12 @@ func (mv *ModsView) buildUI() {
 			return len(mv.mods)
 		},
 		func() fyne.CanvasObject {
-			return container.NewHBox(
+			return container.NewBorder(
+				nil,
+				nil,
 				widget.NewIcon(theme.FolderIcon()),
-				widget.NewLabel("Mod Name (by Author)"),
+				nil,
+				fixedLabel("Mod Name"),
 			)
 		},
 		func(id widget.ListItemID, obj fyne.CanvasObject) {
@@ -78,14 +104,18 @@ func (mv *ModsView) buildUI() {
 			}
 			m := mv.mods[id]
 			box := obj.(*fyne.Container)
-			icon := box.Objects[0].(*widget.Icon)
-			label := box.Objects[1].(*widget.Label)
+			icon := box.Objects[1].(*widget.Icon)
+			label := box.Objects[0].(*widget.Label)
 			if m.ID == VanillaModID {
 				icon.SetResource(theme.HomeIcon())
-				label.SetText(fmt.Sprintf("%s  [%s | %s]", m.Name, m.Maker, m.Base))
+				label.SetText(fmt.Sprintf("%s  •  Original macOS", m.Name))
 			} else {
 				icon.SetResource(theme.FolderIcon())
-				label.SetText(fmt.Sprintf("%s  [Author: %s | Base: %s]", m.Name, m.Maker, m.Base))
+				baseKind := "Windows base"
+				if !strings.HasSuffix(m.Base, "-w") {
+					baseKind = "macOS base"
+				}
+				label.SetText(fmt.Sprintf("%s  •  %s  (%s)", m.Name, m.Maker, baseKind))
 			}
 		},
 	)
@@ -105,9 +135,9 @@ func (mv *ModsView) buildUI() {
 	mv.splashContainer = container.NewPadded(mv.splashImage)
 	mv.splashContainer.Hide()
 
-	mv.nameLabel = widget.NewLabelWithStyle("-", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	mv.makerLabel = widget.NewLabel("-")
-	mv.baseLabel = widget.NewLabel("-")
+	mv.nameLabel = fixedLabelWithStyle("-", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	mv.makerLabel = fixedLabel("-")
+	mv.baseLabel = fixedLabel("-")
 
 	mv.applyBtn = widget.NewButtonWithIcon("Apply Mod", theme.ConfirmIcon(), func() {
 		mv.applySelectedMod()
@@ -155,24 +185,30 @@ func (mv *ModsView) buildUI() {
 
 	// Left Side List Header & Actions - Single Row
 	addBtn := widget.NewButtonWithIcon("Add", theme.ContentAddIcon(), func() {
-		mv.showAddModDialog()
+		mv.showAddModDialog("", "")
 	})
 	quickPatchBtn := widget.NewButtonWithIcon("Quick Patch", theme.DocumentCreateIcon(), func() {
-		mv.showQuickPatchDialog()
+		mv.showQuickPatchDialog("")
 	})
 	refreshBtn := widget.NewButtonWithIcon("", theme.ViewRefreshIcon(), func() {
 		mv.Refresh()
 	})
 
+	mv.headerText = fixedLabelWithStyle("Installed "+help.GameDisplayName(mv.game)+" Mods", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	topHeader := container.NewBorder(
 		nil,
 		nil,
-		widget.NewLabelWithStyle("Installed Mods", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		nil,
 		container.NewHBox(addBtn, quickPatchBtn, refreshBtn),
+		mv.headerText,
 	)
 
 	leftPane := container.NewBorder(
-		container.NewVBox(topHeader, widget.NewSeparator()),
+		container.NewVBox(
+			topHeader,
+			wrapMuted("Drop a mod folder, .zip, or .xdelta here — or click Add."),
+			widget.NewSeparator(),
+		),
 		nil,
 		nil,
 		nil,
@@ -187,28 +223,28 @@ func (mv *ModsView) buildUI() {
 }
 
 func (mv *ModsView) Refresh() {
-	mods, err := help.GetMods()
+	mods, err := help.GetModsForGame(mv.game)
 	if err != nil {
 		mv.logger.Log(fmt.Sprintf("Failed to load mods: %v", err))
 		mods = nil
 	}
 
-	// Always include Vanilla Undertale at index 0
-	mv.mods = append([]help.ModRecord{VanillaMod}, mods...)
+	// Always include Vanilla game at index 0
+	mv.mods = append([]help.ModRecord{vanillaModForGame(mv.game)}, mods...)
 	mv.modList.Refresh()
 
-	// Maintain selection or default to Vanilla
-	found := false
+	// Maintain selection or default to Vanilla, and always refresh details
+	// (Fyne won't fire OnSelected if the same index stays selected after a game switch).
+	selectedIdx := 0
 	for i, m := range mv.mods {
 		if m.ID == mv.selectedID {
-			mv.modList.Select(i)
-			found = true
+			selectedIdx = i
 			break
 		}
 	}
-	if !found {
-		mv.modList.Select(0)
-	}
+	mv.selectedID = mv.mods[selectedIdx].ID
+	mv.modList.Select(selectedIdx)
+	mv.showModDetails(mv.mods[selectedIdx])
 }
 
 func (mv *ModsView) showModDetails(m help.ModRecord) {
@@ -219,41 +255,36 @@ func (mv *ModsView) showModDetails(m help.ModRecord) {
 	var splashPath string
 
 	if m.ID == VanillaModID {
-		splashPath = help.GetDefaultSplashImage()
+		splashPath = help.GetDefaultSplashImageForGame(mv.game)
+		mv.baseLabel.SetText("Original macOS backup (restores clean game & vanilla save)")
 		mv.applyBtn.SetText("Restore Vanilla")
 		mv.applyBtn.SetIcon(theme.ConfirmIcon())
 		mv.applyBtn.Enable()
 		mv.editBtn.Disable()
 		mv.deleteBtn.Disable()
 	} else {
-		splashPath = help.GetModSplashImage(m.Name)
-		if m.UseButterscotch {
-			mv.applyBtn.SetText("Load & Play")
-			mv.applyBtn.SetIcon(theme.MediaPlayIcon())
-		} else {
-			mv.applyBtn.SetText("Apply Mod")
-			mv.applyBtn.SetIcon(theme.ConfirmIcon())
-		}
+		splashPath = help.GetModSplashImageForGame(mv.game, m.Name)
+		mv.applyBtn.SetText("Play")
+		mv.applyBtn.SetIcon(theme.MediaPlayIcon())
 		mv.applyBtn.Enable()
 		mv.editBtn.Enable()
 		mv.deleteBtn.Enable()
 
-		var tags []string
+		tags := []string{"Windows base"}
 		if !strings.HasSuffix(m.Base, "-w") {
-			tags = append(tags, "macOS Mod")
+			tags[0] = "macOS base"
 		}
 		if m.InstallToAppRoot {
-			tags = append(tags, "Root Mode")
+			tags = append(tags, "App Root")
 		}
 		if m.UseButterscotch {
 			tags = append(tags, "Butterscotch")
 		}
 		if m.UseVanillaSaves {
-			tags = append(tags, "Vanilla Saves")
+			tags = append(tags, "Shared Vanilla Saves")
 		}
-		if len(tags) > 0 {
-			mv.baseLabel.SetText(fmt.Sprintf("%s  [%s]", m.Base, strings.Join(tags, " | ")))
-		}
+		verLabel := help.FormatVersionLabel(m.Base, strings.TrimSuffix(m.Base, "-w") == strings.TrimSuffix(help.GameDefaultVersion(mv.game), "-w"), help.GetVersionNicknames(mv.game))
+		mv.baseLabel.SetText(fmt.Sprintf("%s  (%s)", verLabel, strings.Join(tags, " • ")))
 	}
 
 	if splashPath != "" {
@@ -283,8 +314,7 @@ func (mv *ModsView) applySelectedMod() {
 	if m == nil {
 		return
 	}
-	andLaunch := m.UseButterscotch
-	mv.switchModWithSaveHandling(*m, andLaunch)
+	mv.switchModWithSaveHandling(*m, m.ID != VanillaModID)
 }
 
 func (mv *ModsView) showEditModDialog() {
@@ -300,8 +330,14 @@ func (mv *ModsView) showEditModDialog() {
 	makerEntry.SetText(m.Maker)
 
 	cleanBase := strings.TrimSuffix(m.Base, "-w")
-	baseEntry := widget.NewEntry()
-	baseEntry.SetText(cleanBase)
+	baseLabels, rawBaseByLabel := availableVersionChoices(mv.game, cleanBase)
+	baseSelect := widget.NewSelect(baseLabels, nil)
+	for label, raw := range rawBaseByLabel {
+		if raw == cleanBase {
+			baseSelect.SetSelected(label)
+			break
+		}
+	}
 
 	isMacCheck := widget.NewCheck("macOS Mod (Mac Mode: unchecked = Windows data mod)", nil)
 	isMacCheck.SetChecked(!strings.HasSuffix(m.Base, "-w"))
@@ -321,7 +357,7 @@ func (mv *ModsView) showEditModDialog() {
 	form := widget.NewForm(
 		widget.NewFormItem("Mod Name:", nameEntry),
 		widget.NewFormItem("Author / Maker:", makerEntry),
-		widget.NewFormItem("Target Base:", baseEntry),
+		widget.NewFormItem("Target Base:", baseSelect),
 		widget.NewFormItem("", isMacCheck),
 		widget.NewFormItem("", rootModeCheck),
 	)
@@ -335,7 +371,7 @@ func (mv *ModsView) showEditModDialog() {
 		"Save Changes",
 		"Cancel",
 		container.NewVBox(
-			widget.NewLabel(fmt.Sprintf("Update metadata and configuration for mod '%s':", m.Name)),
+			fixedLabel(fmt.Sprintf("Update metadata and configuration for mod '%s':", m.Name)),
 			form,
 		),
 		func(confirm bool) {
@@ -348,7 +384,7 @@ func (mv *ModsView) showEditModDialog() {
 				return
 			}
 			newMaker := strings.TrimSpace(makerEntry.Text)
-			newBase := strings.TrimSpace(baseEntry.Text)
+			newBase := rawBaseByLabel[baseSelect.Selected]
 			isMac := isMacCheck.Checked
 			rootMode := rootModeCheck.Checked
 			useButterscotch := m.UseButterscotch
@@ -360,13 +396,15 @@ func (mv *ModsView) showEditModDialog() {
 			mv.logger.Log(fmt.Sprintf("Updating metadata for mod '%s'...", m.Name))
 			go func() {
 				updated, err := help.UpdateModMetadataAction(m.ID, newName, newMaker, newBase, isMac, useVanilla, rootMode, useButterscotch, mv.logger.Log)
-				if err != nil {
-					dialog.ShowError(err, mv.window)
-					return
-				}
-				mv.selectedID = updated.ID
-				mv.Refresh()
-				dialog.ShowInformation("Mod Updated", fmt.Sprintf("Mod '%s' metadata updated successfully!", updated.Name), mv.window)
+				fyne.Do(func() {
+					if err != nil {
+						dialog.ShowError(err, mv.window)
+						return
+					}
+					mv.selectedID = updated.ID
+					mv.Refresh()
+					dialog.ShowInformation("Mod Updated", fmt.Sprintf("Mod '%s' updated.", updated.Name), mv.window)
+				})
 			}()
 		},
 		mv.window,
@@ -382,88 +420,45 @@ func (mv *ModsView) switchModWithSaveHandling(m help.ModRecord, andLaunch bool) 
 		targetModName = "Vanilla"
 	}
 
-	activeDir := help.GetUndertaleSaveDir()
+	activeDir := help.GameSaveDir(mv.game)
 	hasFiles := help.HasActiveSaveFiles(activeDir)
-	activeInfo, _ := help.GetActiveSaveInfo()
+	activeInfo, _ := help.GetActiveSaveInfoForGame(mv.game)
+	displayName := help.GameDisplayName(mv.game)
 
 	proceedToLoadModSave := func() {
 		mv.prepareAndLoadTargetModSave(m, targetModName, andLaunch)
 	}
 
-	// 1. Save current game progress
+	// 1. Automatically preserve current game progress (no modal prompt blocking play)
 	if hasFiles {
+		saveName := fmt.Sprintf("Before %s", m.Name)
+		modName := "Vanilla"
 		if activeInfo != nil && activeInfo.Name != "" {
-			// Save is already tracked - auto-save current progress
-			mv.logger.Log(fmt.Sprintf("Auto-saving active game progress to '%s' (mod: %s)...", activeInfo.Name, activeInfo.ModName))
-			if _, err := help.SaveCurrentGame(activeInfo.Name, activeInfo.ModName, true, mv.logger.Log); err != nil {
-				mv.logger.Log(fmt.Sprintf("Warning: Failed to auto-save current game: %v", err))
+			saveName = activeInfo.Name
+			if activeInfo.ModName != "" {
+				modName = activeInfo.ModName
 			}
-			proceedToLoadModSave()
-		} else {
-			// Untracked active save files! Ask user for save name before moving/switching
-			nameEntry := widget.NewEntry()
-			nameEntry.SetText("Previous Run")
-
-			modOptions := []string{"Vanilla"}
-			if mods, err := help.GetMods(); err == nil {
-				for _, mod := range mods {
-					modOptions = append(modOptions, mod.Name)
-				}
-			}
-			modSelect := widget.NewSelect(modOptions, nil)
-			modSelect.SetSelected("Vanilla")
-
-			form := widget.NewForm(
-				widget.NewFormItem("Save Profile Name:", nameEntry),
-				widget.NewFormItem("Associated Mod:", modSelect),
-			)
-
-			d := dialog.NewCustomConfirm(
-				"Save Active Game Progress",
-				"Save & Continue",
-				"Cancel",
-				container.NewVBox(
-					widget.NewLabel("Active Undertale save files were detected without a save profile name.\nPlease name your current save to preserve your progress before switching:"),
-					form,
-				),
-				func(confirm bool) {
-					if !confirm {
-						mv.logger.Log("Mod switch cancelled.")
-						return
-					}
-					saveName := strings.TrimSpace(nameEntry.Text)
-					if saveName == "" {
-						saveName = fmt.Sprintf("untracked_%s", time.Now().Format("20060102_150405"))
-					}
-					modName := modSelect.Selected
-					if modName == "" {
-						modName = "Vanilla"
-					}
-					if _, err := help.SaveCurrentGame(saveName, modName, true, mv.logger.Log); err != nil {
-						dialog.ShowError(err, mv.window)
-						return
-					}
-					proceedToLoadModSave()
-				},
-				mv.window,
-			)
-			d.Resize(fyne.NewSize(500, 240))
-			d.Show()
+		} else if m.ID == VanillaModID {
+			saveName = fmt.Sprintf("Original Run %s", time.Now().Format("2006-01-02"))
 		}
-	} else {
-		proceedToLoadModSave()
+		mv.logger.Log(fmt.Sprintf("Auto-saving current %s progress as '%s' (%s)...", displayName, saveName, modName))
+		if _, err := help.SaveCurrentGameForGame(mv.game, saveName, modName, true, mv.logger.Log); err != nil {
+			mv.logger.Log(fmt.Sprintf("Warning: Failed to auto-save current game: %v", err))
+		}
 	}
+	proceedToLoadModSave()
 }
 
 func (mv *ModsView) prepareAndLoadTargetModSave(m help.ModRecord, targetModName string, andLaunch bool) {
+	game := mv.game
 	// If active save is already the target mod and tracked, proceed directly
-	activeInfo, _ := help.GetActiveSaveInfo()
+	activeInfo, _ := help.GetActiveSaveInfoForGame(game)
 	if activeInfo != nil && strings.EqualFold(activeInfo.ModName, targetModName) && activeInfo.Name != "" {
 		mv.finishApplyingAndLaunching(m, andLaunch)
 		return
 	}
 
-	saves, err := help.GetSaves(targetModName)
+	saves, err := help.GetSavesForGame(game, targetModName)
 	if err != nil {
 		saves = nil
 	}
@@ -472,8 +467,8 @@ func (mv *ModsView) prepareAndLoadTargetModSave(m help.ModRecord, targetModName 
 		// Exactly 1 save for target mod: load it directly
 		mv.logger.Log(fmt.Sprintf("Loading save '%s' for mod '%s'...", saves[0].Name, targetModName))
 		go func() {
-			if err := help.LoadSave(saves[0].Name, targetModName, mv.logger.Log); err != nil {
-				dialog.ShowError(err, mv.window)
+			if err := help.LoadSaveForGame(game, saves[0].Name, targetModName, mv.logger.Log); err != nil {
+				fyne.Do(func() { dialog.ShowError(err, mv.window) })
 				return
 			}
 			mv.finishApplyingAndLaunching(m, andLaunch)
@@ -499,7 +494,7 @@ func (mv *ModsView) prepareAndLoadTargetModSave(m help.ModRecord, targetModName 
 			"Load Selected Save",
 			"Cancel",
 			container.NewVBox(
-				widget.NewLabel(fmt.Sprintf("Multiple save profiles were found for '%s'. Which save would you like to load?", targetModName)),
+				fixedLabel(fmt.Sprintf("Multiple save profiles were found for '%s'. Which save would you like to load?", targetModName)),
 				form,
 			),
 			func(confirm bool) {
@@ -512,8 +507,8 @@ func (mv *ModsView) prepareAndLoadTargetModSave(m help.ModRecord, targetModName 
 					chosenSave = saves[0].Name
 				}
 				go func() {
-					if err := help.LoadSave(chosenSave, targetModName, mv.logger.Log); err != nil {
-						dialog.ShowError(err, mv.window)
+					if err := help.LoadSaveForGame(game, chosenSave, targetModName, mv.logger.Log); err != nil {
+						fyne.Do(func() { dialog.ShowError(err, mv.window) })
 						return
 					}
 					mv.finishApplyingAndLaunching(m, andLaunch)
@@ -526,101 +521,51 @@ func (mv *ModsView) prepareAndLoadTargetModSave(m help.ModRecord, targetModName 
 		return
 	}
 
-	// len(saves) == 0: No save data for the mod we are loading! Ask for it!
-	nameEntry := widget.NewEntry()
-	nameEntry.SetText("Save 1")
-
-	allSaves, _ := help.GetSaves("")
-	copyOptions := []string{"[Fresh Empty Save]"}
-	for _, s := range allSaves {
-		copyOptions = append(copyOptions, fmt.Sprintf("%s (%s)", s.Name, s.ModName))
-	}
-	copySelect := widget.NewSelect(copyOptions, nil)
-	copySelect.SetSelected("[Fresh Empty Save]")
-
-	form := widget.NewForm(
-		widget.NewFormItem("New Save Name:", nameEntry),
-		widget.NewFormItem("Base Save Data:", copySelect),
-	)
-
-	d := dialog.NewCustomConfirm(
-		fmt.Sprintf("Create Save for %s", targetModName),
-		"Create & Start",
-		"Cancel",
-		container.NewVBox(
-			widget.NewLabel(fmt.Sprintf("No save data was found for mod '%s'.\nPlease specify how to create your save profile:", targetModName)),
-			form,
-		),
-		func(confirm bool) {
-			if !confirm {
-				mv.logger.Log("Mod switch cancelled.")
-				return
-			}
-			newSaveName := strings.TrimSpace(nameEntry.Text)
-			if newSaveName == "" {
-				newSaveName = "Save 1"
-			}
-			chosenBase := copySelect.Selected
-
-			go func() {
-				if chosenBase != "" && chosenBase != "[Fresh Empty Save]" {
-					for _, s := range allSaves {
-						label := fmt.Sprintf("%s (%s)", s.Name, s.ModName)
-						if label == chosenBase {
-							if _, err := help.CopySaveAndChangeMod(s.Name, s.ModName, newSaveName, targetModName, mv.logger.Log); err != nil {
-								dialog.ShowError(err, mv.window)
-								return
-							}
-							break
-						}
-					}
-				} else {
-					if _, err := help.CreateEmptySave(newSaveName, targetModName, mv.logger.Log); err != nil {
-						dialog.ShowError(err, mv.window)
-						return
-					}
-				}
-
-				if err := help.LoadSave(newSaveName, targetModName, mv.logger.Log); err != nil {
-					dialog.ShowError(err, mv.window)
-					return
-				}
-				mv.finishApplyingAndLaunching(m, andLaunch)
-			}()
-		},
-		mv.window,
-	)
-	d.Resize(fyne.NewSize(500, 240))
-	d.Show()
+	// len(saves) == 0: Automatically initialize "Save 1" (no nagging dialog).
+	go func() {
+		if _, err := help.CreateEmptySaveForGame(game, "Save 1", targetModName, mv.logger.Log); err != nil {
+			fyne.Do(func() { dialog.ShowError(err, mv.window) })
+			return
+		}
+		if err := help.LoadSaveForGame(game, "Save 1", targetModName, mv.logger.Log); err != nil {
+			fyne.Do(func() { dialog.ShowError(err, mv.window) })
+			return
+		}
+		mv.finishApplyingAndLaunching(m, andLaunch)
+	}()
 }
 
 func (mv *ModsView) finishApplyingAndLaunching(m help.ModRecord, andLaunch bool) {
+	game := mv.game
+	displayName := help.GameDisplayName(game)
 	go func() {
 		if m.ID == VanillaModID {
-			mv.logger.Log("Restoring vanilla Undertale assets...")
-			if err := help.RestoreBackupAction("1.08", "", true, mv.logger.Log); err != nil {
-				dialog.ShowError(err, mv.window)
+			mv.logger.Log(fmt.Sprintf("Restoring vanilla %s assets...", displayName))
+			if err := help.RestoreCleanBackup(game, mv.logger.Log); err != nil {
+				fyne.Do(func() { dialog.ShowError(err, mv.window) })
 				return
 			}
-			mv.logger.Log("Undertale (Vanilla) ready.")
+			mv.logger.Log(fmt.Sprintf("%s (Vanilla) ready.", displayName))
 		} else {
 			mv.logger.Log(fmt.Sprintf("Applying mod '%s' assets...", m.Name))
 			if err := help.ApplyModAction(fmt.Sprintf("%d", m.ID), mv.logger.Log); err != nil {
-				dialog.ShowError(err, mv.window)
+				fyne.Do(func() { dialog.ShowError(err, mv.window) })
 				return
 			}
 			mv.logger.Log(fmt.Sprintf("Mod '%s' applied successfully!", m.Name))
 		}
 
 		if andLaunch {
-			mv.logger.Log("Launching Undertale...")
-			if err := help.LaunchUndertale(mv.logger.Log); err != nil {
-				dialog.ShowError(err, mv.window)
+			mv.logger.Log(fmt.Sprintf("Launching %s...", displayName))
+			if err := help.LaunchGame(game, mv.logger.Log); err != nil {
+				fyne.Do(func() { dialog.ShowError(err, mv.window) })
 				return
 			}
-			mv.logger.Log("Undertale is running!")
+			mv.logger.Log(fmt.Sprintf("%s is running!", displayName))
 		} else {
-			dialog.ShowInformation("Mod Ready", fmt.Sprintf("Mod '%s' and its save data are ready!", m.Name), mv.window)
+			fyne.Do(func() {
+				dialog.ShowInformation("Mod Ready", fmt.Sprintf("Mod '%s' and its save data are ready!", m.Name), mv.window)
+			})
 		}
 	}()
 }
@@ -640,17 +585,52 @@ func (mv *ModsView) deleteSelectedMod() {
 			}
 			go func() {
 				if err := help.RemoveModAction(fmt.Sprintf("%d", m.ID), mv.logger.Log); err != nil {
-					dialog.ShowError(err, mv.window)
+					fyne.Do(func() { dialog.ShowError(err, mv.window) })
 					return
 				}
-				mv.Refresh()
+				fyne.Do(func() { mv.Refresh() })
 			}()
 		},
 		mv.window,
 	)
 }
 
-func (mv *ModsView) showAddModDialog() {
+// HandleDroppedPaths handles files/folders dragged onto the UMMC window.
+func (mv *ModsView) HandleDroppedPaths(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	p := paths[0]
+	info, err := os.Stat(p)
+	if err != nil {
+		dialog.ShowError(fmt.Errorf("could not read dropped item: %w", err), mv.window)
+		return
+	}
+	if info.IsDir() {
+		mv.showAddModDialog(p, "")
+		return
+	}
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".xdelta", ".patch":
+		mv.showQuickPatchDialog(p)
+	case ".zip":
+		mv.logger.Log(fmt.Sprintf("Extracting dropped mod archive %s...", filepath.Base(p)))
+		go func() {
+			modDir, cleanupDir, err := help.ExtractModZip(p, mv.logger.Log)
+			fyne.Do(func() {
+				if err != nil {
+					dialog.ShowError(fmt.Errorf("failed to extract mod zip: %w", err), mv.window)
+					return
+				}
+				mv.showAddModDialog(modDir, cleanupDir)
+			})
+		}()
+	default:
+		dialog.ShowInformation("Unsupported File", fmt.Sprintf("Drop a mod folder, .zip archive, or .xdelta/.patch file.\n\nIgnored: %s", filepath.Base(p)), mv.window)
+	}
+}
+
+func (mv *ModsView) showAddModDialog(prefillFolder, cleanupDir string) {
 	folderEntry := widget.NewEntry()
 	folderEntry.SetPlaceHolder("/path/to/mod/folder")
 
@@ -660,8 +640,9 @@ func (mv *ModsView) showAddModDialog() {
 	makerEntry := widget.NewEntry()
 	makerEntry.SetPlaceHolder("Author Name (e.g. Toby)")
 
-	baseEntry := widget.NewEntry()
-	baseEntry.SetText("1.08")
+	baseLabels, rawBaseByLabel := availableVersionChoices(mv.game)
+	baseSelect := widget.NewSelect(baseLabels, nil)
+	baseSelect.SetSelected(baseLabels[0])
 
 	isMacCheck := widget.NewCheck("macOS Mod (Mac Mode: unchecked = Windows data mod)", nil)
 	rootModeCheck := widget.NewCheck("Install to App Root (Root Mode: for custom macOS runners)", nil)
@@ -688,7 +669,15 @@ func (mv *ModsView) showAddModDialog() {
 				makerEntry.SetText(cfg.Metadata.Author)
 			}
 			if cfg.Metadata.GameVersion != "" {
-				baseEntry.SetText(strings.TrimSuffix(cfg.Metadata.GameVersion, "-w"))
+				ver := strings.TrimSuffix(cfg.Metadata.GameVersion, "-w")
+				baseLabels, rawBaseByLabel = availableVersionChoices(mv.game, ver)
+				baseSelect.Options = baseLabels
+				for label, raw := range rawBaseByLabel {
+					if raw == ver {
+						baseSelect.SetSelected(label)
+						break
+					}
+				}
 				if !strings.HasSuffix(cfg.Metadata.GameVersion, "-w") {
 					isMacCheck.SetChecked(true)
 				}
@@ -705,6 +694,10 @@ func (mv *ModsView) showAddModDialog() {
 		}
 	}
 
+	if prefillFolder != "" {
+		updateFromFolder(prefillFolder)
+	}
+
 	pickFolderBtn := widget.NewButtonWithIcon("Browse...", theme.FolderOpenIcon(), func() {
 		folderDialog := dialog.NewFolderOpen(func(uri fyne.ListableURI, err error) {
 			if err != nil || uri == nil {
@@ -715,27 +708,36 @@ func (mv *ModsView) showAddModDialog() {
 		folderDialog.Show()
 	})
 
-	form := widget.NewForm(
+	basicForm := widget.NewForm(
 		widget.NewFormItem("Mod Folder:", container.NewBorder(nil, nil, nil, pickFolderBtn, folderEntry)),
 		widget.NewFormItem("Mod Name:", nameEntry),
-		widget.NewFormItem("Author / Maker:", makerEntry),
-		widget.NewFormItem("Base Game Version:", baseEntry),
+		widget.NewFormItem("Author:", makerEntry),
+	)
+
+	advForm := widget.NewForm(
+		widget.NewFormItem("Base Version:", baseSelect),
 		widget.NewFormItem("", isMacCheck),
 		widget.NewFormItem("", rootModeCheck),
 	)
 	if butterscotchCheck != nil {
-		form.Append("", butterscotchCheck)
+		advForm.Append("", butterscotchCheck)
 	}
-	form.Append("", vanillaSavesCheck)
-	form.Append("", forceCheck)
+	advForm.Append("", vanillaSavesCheck)
+	advForm.Append("", forceCheck)
 
+	advanced := widget.NewAccordion(
+		widget.NewAccordionItem("More Options (defaults work for most Windows mods)", advForm),
+	)
+
+	installing := false
 	d := dialog.NewCustomConfirm(
 		"Add New Mod",
 		"Install",
 		"Cancel",
 		container.NewVBox(
-			widget.NewLabel("Select a mod folder containing .xdelta or game assets:"),
-			form,
+			widget.NewLabel("Pick a mod folder containing .xdelta patches or game files:"),
+			basicForm,
+			advanced,
 		),
 		func(confirm bool) {
 			if !confirm {
@@ -749,7 +751,7 @@ func (mv *ModsView) showAddModDialog() {
 
 			name := strings.TrimSpace(nameEntry.Text)
 			maker := strings.TrimSpace(makerEntry.Text)
-			base := strings.TrimSpace(baseEntry.Text)
+			base := rawBaseByLabel[baseSelect.Selected]
 			isMac := isMacCheck.Checked
 			rootMode := rootModeCheck.Checked
 			useButterscotch := false
@@ -759,30 +761,58 @@ func (mv *ModsView) showAddModDialog() {
 			useVanilla := vanillaSavesCheck.Checked
 			force := forceCheck.Checked
 
+			installing = true
+			game := mv.game
 			go func() {
-				_, err := help.AddModAction(folderPath, name, maker, base, isMac, useVanilla, rootMode, useButterscotch, force, mv.logger.Log)
-				if err != nil {
-					dialog.ShowError(err, mv.window)
-					return
+				_, err := help.AddModActionForGame(game, folderPath, name, maker, base, isMac, useVanilla, rootMode, useButterscotch, force, mv.logger.Log)
+				if cleanupDir != "" {
+					_ = os.RemoveAll(cleanupDir)
 				}
-				mv.Refresh()
+				fyne.Do(func() {
+					if err != nil {
+						dialog.ShowError(err, mv.window)
+						return
+					}
+					mv.Refresh()
+				})
 			}()
 		},
 		mv.window,
 	)
+	if cleanupDir != "" {
+		d.SetOnClosed(func() {
+			if !installing {
+				_ = os.RemoveAll(cleanupDir)
+			}
+		})
+	}
 
 	d.Resize(fyne.NewSize(520, 450))
 	d.Show()
 }
 
-func (mv *ModsView) showQuickPatchDialog() {
+func (mv *ModsView) showQuickPatchDialog(prefillFile string) {
+	game := mv.game
+	displayName := help.GameDisplayName(game)
+
 	fileEntry := widget.NewEntry()
 	fileEntry.SetPlaceHolder("/path/to/patch.xdelta")
+	if prefillFile != "" {
+		fileEntry.SetText(prefillFile)
+	}
 
-	winDataCheck := widget.NewCheck("Inject Windows data.win before patching", func(checked bool) {})
+	winDataCheck := widget.NewCheck("Use Windows data.win (auto-downloads patch if needed)", func(checked bool) {})
 	winDataCheck.SetChecked(true)
+	winHint := ""
 
 	forceCheck := widget.NewCheck("Force patch (disable checksum verification)", nil)
+
+	var targetSelect *widget.Select
+	if game == help.GameDeltarune {
+		chapters := help.GetDeltaruneChapters("")
+		targetSelect = widget.NewSelect(chapters, nil)
+		targetSelect.SetSelected(chapters[0])
+	}
 
 	pickFileBtn := widget.NewButtonWithIcon("Browse...", theme.FileIcon(), func() {
 		fileDialog := dialog.NewFileOpen(func(reader fyne.URIReadCloser, err error) {
@@ -798,18 +828,26 @@ func (mv *ModsView) showQuickPatchDialog() {
 
 	form := widget.NewForm(
 		widget.NewFormItem("Patch File:", container.NewBorder(nil, nil, nil, pickFileBtn, fileEntry)),
-		widget.NewFormItem("", winDataCheck),
-		widget.NewFormItem("", forceCheck),
 	)
+	if targetSelect != nil {
+		form.Append("Target:", targetSelect)
+	}
+	form.Append("", winDataCheck)
+	form.Append("", forceCheck)
+
+	contentBox := container.NewVBox(
+		widget.NewLabel(fmt.Sprintf("Apply a single .xdelta patch directly to %s:", displayName)),
+		form,
+	)
+	if winHint != "" {
+		contentBox.Add(wrapMuted(winHint))
+	}
 
 	d := dialog.NewCustomConfirm(
-		"Quick Patch Undertale",
+		"Quick Patch "+displayName,
 		"Apply Patch",
 		"Cancel",
-		container.NewVBox(
-			widget.NewLabel("Apply an .xdelta patch directly to your Undertale installation:"),
-			form,
-		),
+		contentBox,
 		func(confirm bool) {
 			if !confirm {
 				return
@@ -819,19 +857,25 @@ func (mv *ModsView) showQuickPatchDialog() {
 				dialog.ShowError(fmt.Errorf("please choose an .xdelta patch file"), mv.window)
 				return
 			}
+			chapter := ""
+			if targetSelect != nil {
+				chapter = targetSelect.Selected
+			}
 
 			go func() {
-				err := help.QuickPatchAction(patchPath, winDataCheck.Checked, forceCheck.Checked, mv.logger.Log)
-				if err != nil {
-					dialog.ShowError(err, mv.window)
-					return
-				}
-				dialog.ShowInformation("Quick Patch", "Undertale was patched successfully!", mv.window)
+				err := help.QuickPatchForGame(game, chapter, patchPath, winDataCheck.Checked, forceCheck.Checked, mv.logger.Log)
+				fyne.Do(func() {
+					if err != nil {
+						dialog.ShowError(err, mv.window)
+						return
+					}
+					dialog.ShowInformation("Quick Patch", displayName+" was patched successfully!", mv.window)
+				})
 			}()
 		},
 		mv.window,
 	)
 
-	d.Resize(fyne.NewSize(500, 240))
+	d.Resize(fyne.NewSize(500, 270))
 	d.Show()
 }

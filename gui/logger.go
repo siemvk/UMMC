@@ -21,8 +21,7 @@ type ActivityLogger struct {
 
 func NewActivityLogger(statusLabel *widget.Label) *ActivityLogger {
 	entry := widget.NewMultiLineEntry()
-	entry.Wrapping = fyne.TextWrapBreak
-	entry.TextStyle = fyne.TextStyle{Monospace: true}
+	entry.Wrapping = fyne.TextWrapWord
 
 	return &ActivityLogger{
 		lines:      make([]string, 0, 100),
@@ -51,7 +50,6 @@ func (l *ActivityLogger) Log(msg string) {
 	// Update GUI on main thread / safe queue
 	fyne.Do(func() {
 		l.logWidget.SetText(allText)
-		l.logWidget.CursorRow = len(l.lines)
 		if l.statusText != nil {
 			l.statusText.SetText(msg)
 		}

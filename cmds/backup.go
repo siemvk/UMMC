@@ -59,21 +59,10 @@ var createBackupCmd = &cobra.Command{
 		fmt.Printf("Found Undertale at %s\n", appPath)
 
 		version := versionCreateCmdArg
-		winDetectPaths := []string{
-			filepath.Join(appPath, "Contents/Resources/winpatchdetect"),
-			filepath.Join(appPath, "winpatchdetect"),
-			filepath.Join(filepath.Dir(appPath), "winpatchdetect"),
+		if version == "" {
+			version = help.GameDefaultVersion(help.GameUndertale)
 		}
-
-		isWinPatched := false
-		for _, detectPath := range winDetectPaths {
-			if _, err := os.Stat(detectPath); err == nil {
-				isWinPatched = true
-				break
-			}
-		}
-
-		if isWinPatched {
+		if help.IsWinPatched(appPath) {
 			if !strings.HasSuffix(version, "-w") {
 				version = version + "-w"
 			}
@@ -109,6 +98,8 @@ var restoreBackupCmd = &cobra.Command{
 
 		if !cmd.Flags().Changed("version") && idToRestore != "" {
 			versionToRestore = ""
+		} else if versionToRestore == "" && idToRestore == "" {
+			versionToRestore = help.GameDefaultVersion(help.GameUndertale)
 		}
 
 		if len(args) == 1 {
@@ -271,11 +262,11 @@ func init() {
 
 	// Define flags specific to the 'create' command
 	createBackupCmd.Flags().BoolVarP(&forceCreateCmdArg, "force", "f", false, "Force overwrite if a backup already exists")
-	createBackupCmd.Flags().StringVarP(&versionCreateCmdArg, "version", "v", "1.08", "The version of undertale we are backing up.")
+	createBackupCmd.Flags().StringVarP(&versionCreateCmdArg, "version", "v", "", "Backup version label (defaults to installed Steam build ID)")
 
 	// Define flags specific to the 'restore' command
 	restoreBackupCmd.Flags().BoolVarP(&forceRestoreCmdArg, "force", "f", false, "Force overwrite if Undertale already exists at target location")
-	restoreBackupCmd.Flags().StringVarP(&versionRestoreCmdArg, "version", "v", "1.08", "The version of undertale to restore.")
+	restoreBackupCmd.Flags().StringVarP(&versionRestoreCmdArg, "version", "v", "", "Backup version to restore (defaults to latest Steam build ID)")
 	restoreBackupCmd.Flags().StringVarP(&idRestoreCmdArg, "id", "i", "", "The ID of the backup of undertale to restore.")
 
 	// Define flags specific to the 'remove' command

@@ -12,6 +12,18 @@ func PatchFile(targetPath, patchPath string) error {
 	return PatchFileForce(targetPath, patchPath, false)
 }
 
+func findXdelta() (string, error) {
+	if bin, err := exec.LookPath("xdelta3"); err == nil {
+		return bin, nil
+	}
+	for _, p := range []string{"/opt/homebrew/bin/xdelta3", "/usr/local/bin/xdelta3"} {
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("xdelta3 executable not found in PATH. Please install xdelta3 (e.g. 'brew install xdelta')")
+}
+
 // PatchFileForce applies an xdelta patch to targetPath using patchPath and overwrites targetPath.
 // If force is true, passes -f and -n to xdelta3 to disable checksum validation and force patching.
 func PatchFileForce(targetPath, patchPath string, force bool) error {
@@ -28,15 +40,9 @@ func PatchFileForce(targetPath, patchPath string, force bool) error {
 	}
 
 	// Verify xdelta3 binary availability
-	xdeltaBin, err := exec.LookPath("xdelta3")
+	xdeltaBin, err := findXdelta()
 	if err != nil {
-		if _, statErr := os.Stat("/opt/homebrew/bin/xdelta3"); statErr == nil {
-			xdeltaBin = "/opt/homebrew/bin/xdelta3"
-		} else if _, statErr := os.Stat("/usr/local/bin/xdelta3"); statErr == nil {
-			xdeltaBin = "/usr/local/bin/xdelta3"
-		} else {
-			return fmt.Errorf("xdelta3 executable not found in PATH. Please install xdelta3 (e.g. 'brew install xdelta'): %w", err)
-		}
+		return err
 	}
 
 	// Create temporary file path in the same directory for patched output

@@ -16,12 +16,39 @@ import (
 var windownScript []byte
 
 var usernameWinCmdArg string
+var useSteamCmdWinArg bool
+var gameWinCmdArg string
+var sourceGameIosWinArg string
+var buildIDWinCmdArg string
 
 var downloadWinCmdThingy = &cobra.Command{
 	Use:   "download-win [username]",
-	Short: "Download Undertale for Windows via SteamCMD",
+	Short: "Generate Windows data.win for Undertale or Deltarune using conversion patches (or SteamCMD with --steamcmd)",
 	Args:  cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
+		if !useSteamCmdWinArg {
+			switch strings.ToLower(strings.TrimSpace(gameWinCmdArg)) {
+			case "", "undertale", "ut":
+				dst, err := help.DownloadWindowsPatchAction(sourceGameIosWinArg, buildIDWinCmdArg, nil)
+				if err != nil {
+					fmt.Printf("Error: %v\n", err)
+					fmt.Println("Tip: Retry with '--steamcmd' if you want to download the Windows depot via SteamCMD instead.")
+					return
+				}
+				fmt.Printf("Windows data.win ready at: %s\n", dst)
+			case "deltarune", "dr":
+				dst, err := help.DownloadDeltarunePatchesAction(sourceGameIosWinArg, buildIDWinCmdArg, nil)
+				if err != nil {
+					fmt.Printf("Error: %v\n", err)
+					return
+				}
+				fmt.Printf("Deltarune Windows data.win files ready in: %s\n", dst)
+			default:
+				fmt.Printf("Error: Unknown game '%s'. Supported values: undertale, deltarune\n", gameWinCmdArg)
+			}
+			return
+		}
+
 		username := usernameWinCmdArg
 		if username == "" && len(args) > 0 {
 			username = args[0]
@@ -116,6 +143,10 @@ func init() {
 	rootCmd.AddCommand(downloadWinCmdThingy)
 	rootCmd.AddCommand(makeWinMacVer)
 	downloadWinCmdThingy.AddCommand(makeWinMacVer)
-	downloadWinCmdThingy.Flags().StringVarP(&usernameWinCmdArg, "username", "u", "", "Steam username to log into SteamCMD")
+	downloadWinCmdThingy.Flags().StringVarP(&usernameWinCmdArg, "username", "u", "", "Steam username to log into SteamCMD (requires --steamcmd)")
+	downloadWinCmdThingy.Flags().BoolVar(&useSteamCmdWinArg, "steamcmd", false, "Use SteamCMD to download the full Windows depot instead of the conversion patch")
+	downloadWinCmdThingy.Flags().StringVarP(&gameWinCmdArg, "game", "g", "undertale", "Game to patch (undertale, deltarune)")
+	downloadWinCmdThingy.Flags().StringVar(&sourceGameIosWinArg, "source", "", "Custom path to a clean macOS game.ios (Undertale) or DELTARUNE.app (Deltarune)")
+	downloadWinCmdThingy.Flags().StringVar(&buildIDWinCmdArg, "build", "", "Specific Steam build ID to fetch from the patch manifest")
 }
 

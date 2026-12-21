@@ -16,7 +16,9 @@ import (
 type SavesView struct {
 	window       fyne.Window
 	logger       *ActivityLogger
+	game         string
 	container    *fyne.Container
+	headerText   *widget.Label
 	savesList    *widget.List
 	saves        []help.SaveRecord
 	filtered     []help.SaveRecord
@@ -38,16 +40,29 @@ type SavesView struct {
 	deleteBtn       *widget.Button
 }
 
-func NewSavesView(win fyne.Window, logger *ActivityLogger) *SavesView {
+func NewSavesView(win fyne.Window, logger *ActivityLogger, game string) *SavesView {
 	sv := &SavesView{
 		window:     win,
 		logger:     logger,
+		game:       help.NormalizeGame(game),
 		selectedID: -1,
 	}
 
 	sv.buildUI()
 	sv.Refresh()
 	return sv
+}
+
+func (sv *SavesView) SetGame(game string) {
+	sv.game = help.NormalizeGame(game)
+	sv.selectedID = -1
+	if sv.headerText != nil {
+		sv.headerText.SetText(help.GameDisplayName(sv.game) + " Saves")
+	}
+	if sv.filterSelect != nil {
+		sv.filterSelect.SetSelected("All Mods")
+	}
+	sv.Refresh()
 }
 
 func (sv *SavesView) Container() *fyne.Container {
@@ -60,9 +75,12 @@ func (sv *SavesView) buildUI() {
 			return len(sv.filtered)
 		},
 		func() fyne.CanvasObject {
-			return container.NewHBox(
+			return container.NewBorder(
+				nil,
+				nil,
 				widget.NewIcon(theme.DocumentSaveIcon()),
-				widget.NewLabel("Save Name (Mod)"),
+				nil,
+				fixedLabel("Save Name"),
 			)
 		},
 		func(id widget.ListItemID, obj fyne.CanvasObject) {
@@ -71,8 +89,8 @@ func (sv *SavesView) buildUI() {
 			}
 			s := sv.filtered[id]
 			box := obj.(*fyne.Container)
-			icon := box.Objects[0].(*widget.Icon)
-			label := box.Objects[1].(*widget.Label)
+			icon := box.Objects[1].(*widget.Icon)
+			label := box.Objects[0].(*widget.Label)
 
 			isActive := sv.activeInfo != nil && sv.activeInfo.Name == s.Name && sv.activeInfo.ModName == s.ModName
 			if isActive {
@@ -100,11 +118,11 @@ func (sv *SavesView) buildUI() {
 	sv.splashContainer = container.NewPadded(sv.splashImage)
 	sv.splashContainer.Hide()
 
-	sv.nameLabel = widget.NewLabelWithStyle("-", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	sv.modLabel = widget.NewLabel("-")
-	sv.statusLabel = widget.NewLabel("-")
-	sv.dateLabel = widget.NewLabel("-")
-	sv.pathLabel = widget.NewLabel("-")
+	sv.nameLabel = fixedLabelWithStyle("-", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	sv.modLabel = fixedLabel("-")
+	sv.statusLabel = fixedLabel("-")
+	sv.dateLabel = fixedLabel("-")
+	sv.pathLabel = fixedLabel("-")
 
 	sv.loadBtn = widget.NewButtonWithIcon("Load This Save", theme.MediaPlayIcon(), func() {
 		sv.loadSelectedSave()
@@ -161,18 +179,20 @@ func (sv *SavesView) buildUI() {
 		sv.Refresh()
 	})
 
-	sv.activeStatus = widget.NewLabel("Active Save: Detecting...")
+	sv.activeStatus = fixedLabel("Active Save: Detecting...")
 
 	sv.filterSelect = widget.NewSelect([]string{"All Mods"}, func(selected string) {
 		sv.applyFilter(selected)
 	})
 	sv.filterSelect.SetSelected("All Mods")
 
+	sv.headerText = fixedLabelWithStyle(help.GameDisplayName(sv.game)+" Saves", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	topHeader := container.NewBorder(
 		nil,
 		nil,
-		widget.NewLabelWithStyle("Undertale Saves", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		nil,
 		container.NewHBox(saveCurrentBtn, refreshBtn),
+		sv.headerText,
 	)
 
 	filterBar := container.NewBorder(
@@ -184,7 +204,13 @@ func (sv *SavesView) buildUI() {
 	)
 
 	leftPane := container.NewBorder(
-		container.NewVBox(topHeader, sv.activeStatus, filterBar, widget.NewSeparator()),
+		container.NewVBox(
+			topHeader,
+			sv.activeStatus,
+			wrapMuted("Progress is auto-saved when switching mods or loading another slot."),
+			filterBar,
+			widget.NewSeparator(),
+		),
 		nil,
 		nil,
 		nil,
@@ -202,7 +228,7 @@ func (sv *SavesView) getAvailableModOptions() []string {
 		"Vanilla": true,
 	}
 
-	if mods, err := help.GetMods(); err == nil {
+	if mods, err := help.GetModsForGame(sv.game); err == nil {
 		for _, m := range mods {
 			modSet[m.Name] = true
 		}
@@ -224,20 +250,21 @@ func (sv *SavesView) getAvailableModOptions() []string {
 }
 
 func (sv *SavesView) Refresh() {
-	activeInfo, _ := help.GetActiveSaveInfo()
+	displayName := help.GameDisplayName(sv.game)
+	activeInfo, _ := help.GetActiveSaveInfoForGame(sv.game)
 	sv.activeInfo = activeInfo
 
 	if activeInfo != nil && activeInfo.Name != "" {
-		sv.activeStatus.SetText(fmt.Sprintf("Active Save in Undertale: '%s' (Mod: %s)", activeInfo.Name, activeInfo.ModName))
+		sv.activeStatus.SetText(fmt.Sprintf("Active Save in %s: '%s' (Mod: %s)", displayName, activeInfo.Name, activeInfo.ModName))
 	} else {
-		if help.HasActiveSaveFiles(help.GetUndertaleSaveDir()) {
-			sv.activeStatus.SetText("Active Save in Undertale: Untracked save files present")
+		if help.HasActiveSaveFiles(help.GameSaveDir(sv.game)) {
+			sv.activeStatus.SetText(fmt.Sprintf("Active Save in %s: Untracked save files present", displayName))
 		} else {
-			sv.activeStatus.SetText("Active Save in Undertale: No active save files")
+			sv.activeStatus.SetText(fmt.Sprintf("Active Save in %s: No active save files", displayName))
 		}
 	}
 
-	saves, err := help.GetSaves("")
+	saves, err := help.GetSavesForGame(sv.game, "")
 	if err != nil {
 		sv.logger.Log(fmt.Sprintf("Failed to load saves: %v", err))
 		return
@@ -277,24 +304,27 @@ func (sv *SavesView) applyFilter(modFilter string) {
 	if len(sv.filtered) == 0 {
 		sv.selectedID = -1
 		sv.splashContainer.Hide()
-		sv.nameLabel.SetText("No saves found")
+		sv.nameLabel.SetText("No saves yet")
 		sv.modLabel.SetText("-")
-		sv.statusLabel.SetText("-")
+		sv.statusLabel.SetText("Click 'Save Current Game' to snapshot your active run.")
 		sv.dateLabel.SetText("-")
 		sv.pathLabel.SetText("-")
 		sv.loadBtn.Disable()
 		sv.copyBtn.Disable()
 		sv.deleteBtn.Disable()
-	} else if sv.selectedID != -1 {
-		for i, s := range sv.filtered {
-			if s.ID == sv.selectedID {
-				sv.savesList.Select(i)
-				return
+	} else {
+		selectedIdx := 0
+		if sv.selectedID != -1 {
+			for i, s := range sv.filtered {
+				if s.ID == sv.selectedID {
+					selectedIdx = i
+					break
+				}
 			}
 		}
-		sv.savesList.Select(0)
-	} else {
-		sv.savesList.Select(0)
+		sv.selectedID = sv.filtered[selectedIdx].ID
+		sv.savesList.Select(selectedIdx)
+		sv.showSaveDetails(sv.filtered[selectedIdx])
 	}
 }
 
@@ -304,7 +334,7 @@ func (sv *SavesView) showSaveDetails(s help.SaveRecord) {
 
 	isActive := sv.activeInfo != nil && sv.activeInfo.Name == s.Name && sv.activeInfo.ModName == s.ModName
 	if isActive {
-		sv.statusLabel.SetText("★ Currently Active in Undertale")
+		sv.statusLabel.SetText("★ Currently Active in " + help.GameDisplayName(sv.game))
 	} else {
 		sv.statusLabel.SetText("Inactive")
 	}
@@ -313,7 +343,7 @@ func (sv *SavesView) showSaveDetails(s help.SaveRecord) {
 	sv.pathLabel.SetText(s.Path)
 
 	// Display splash image for the mod this save belongs to
-	splashPath := help.GetSaveSplashImage(s.Name, s.ModName)
+	splashPath := help.GetSaveSplashImageForGame(sv.game, s.Name, s.ModName)
 	if splashPath != "" {
 		sv.splashImage.File = splashPath
 		sv.splashImage.Refresh()
@@ -342,19 +372,23 @@ func (sv *SavesView) loadSelectedSave() {
 		return
 	}
 
-	activeDir := help.GetUndertaleSaveDir()
+	game := sv.game
+	displayName := help.GameDisplayName(game)
+	activeDir := help.GameSaveDir(game)
 	hasFiles := help.HasActiveSaveFiles(activeDir)
-	activeInfo, _ := help.GetActiveSaveInfo()
+	activeInfo, _ := help.GetActiveSaveInfoForGame(game)
 
 	doLoad := func() {
 		sv.logger.Log(fmt.Sprintf("Loading save '%s' (mod: %s)...", s.Name, s.ModName))
 		go func() {
-			if err := help.LoadSave(s.Name, s.ModName, sv.logger.Log); err != nil {
-				dialog.ShowError(err, sv.window)
+			if err := help.LoadSaveForGame(game, s.Name, s.ModName, sv.logger.Log); err != nil {
+				fyne.Do(func() { dialog.ShowError(err, sv.window) })
 				return
 			}
-			sv.Refresh()
-			dialog.ShowInformation("Save Loaded", fmt.Sprintf("Save '%s' (mod: %s) is now loaded and active in Undertale!", s.Name, s.ModName), sv.window)
+			fyne.Do(func() {
+				sv.Refresh()
+				dialog.ShowInformation("Save Loaded", fmt.Sprintf("Save '%s' (mod: %s) is now loaded and active in %s!", s.Name, s.ModName, displayName), sv.window)
+			})
 		}()
 	}
 
@@ -377,7 +411,7 @@ func (sv *SavesView) loadSelectedSave() {
 			"Save & Load Target",
 			"Cancel",
 			container.NewVBox(
-				widget.NewLabel("Active save files were detected in Undertale without a save profile name.\nPlease name your current save to preserve your progress before loading:"),
+				widget.NewLabel(fmt.Sprintf("Active save files were detected in %s without a save profile name.\nPlease name your current save to preserve your progress before loading:", displayName)),
 				form,
 			),
 			func(confirm bool) {
@@ -393,8 +427,8 @@ func (sv *SavesView) loadSelectedSave() {
 					modName = "Vanilla"
 				}
 				go func() {
-					if _, err := help.SaveCurrentGame(saveName, modName, true, sv.logger.Log); err != nil {
-						dialog.ShowError(err, sv.window)
+					if _, err := help.SaveCurrentGameForGame(game, saveName, modName, true, sv.logger.Log); err != nil {
+						fyne.Do(func() { dialog.ShowError(err, sv.window) })
 						return
 					}
 					doLoad()
@@ -441,12 +475,14 @@ func (sv *SavesView) showSaveCurrentDialog() {
 		widget.NewFormItem("Associated Mod:", modSelect),
 	)
 
+	game := sv.game
+	displayName := help.GameDisplayName(game)
 	d := dialog.NewCustomConfirm(
 		"Save Current Game",
 		"Save Progress",
 		"Cancel",
 		container.NewVBox(
-			widget.NewLabel("Create or update a save slot from your active Undertale game files:"),
+			widget.NewLabel(fmt.Sprintf("Create or update a save slot from your active %s game files:", displayName)),
 			form,
 		),
 		func(confirm bool) {
@@ -464,14 +500,16 @@ func (sv *SavesView) showSaveCurrentDialog() {
 			}
 
 			go func() {
-				rec, err := help.SaveCurrentGame(saveName, modName, true, sv.logger.Log)
-				if err != nil {
-					dialog.ShowError(err, sv.window)
-					return
-				}
-				sv.selectedID = rec.ID
-				sv.Refresh()
-				dialog.ShowInformation("Game Saved", fmt.Sprintf("Current game successfully saved as '%s' (mod: %s)!", saveName, modName), sv.window)
+				rec, err := help.SaveCurrentGameForGame(game, saveName, modName, true, sv.logger.Log)
+				fyne.Do(func() {
+					if err != nil {
+						dialog.ShowError(err, sv.window)
+						return
+					}
+					sv.selectedID = rec.ID
+					sv.Refresh()
+					dialog.ShowInformation("Game Saved", fmt.Sprintf("Current game successfully saved as '%s' (mod: %s)!", saveName, modName), sv.window)
+				})
 			}()
 		},
 		sv.window,
@@ -495,7 +533,7 @@ func (sv *SavesView) showCopySaveDialog() {
 	modSelect.SetSelected(s.ModName)
 
 	form := widget.NewForm(
-		widget.NewFormItem("Original Save:", widget.NewLabel(fmt.Sprintf("%s (%s)", s.Name, s.ModName))),
+		widget.NewFormItem("Original Save:", fixedLabel(fmt.Sprintf("%s (%s)", s.Name, s.ModName))),
 		widget.NewFormItem("New Save Name:", nameEntry),
 		widget.NewFormItem("Target Mod:", modSelect),
 	)
@@ -522,15 +560,18 @@ func (sv *SavesView) showCopySaveDialog() {
 				newMod = s.ModName
 			}
 
+			game := sv.game
 			go func() {
-				rec, err := help.CopySaveAndChangeMod(s.Name, s.ModName, newName, newMod, sv.logger.Log)
-				if err != nil {
-					dialog.ShowError(err, sv.window)
-					return
-				}
-				sv.selectedID = rec.ID
-				sv.Refresh()
-				dialog.ShowInformation("Save Copied", fmt.Sprintf("Save successfully copied to '%s' (mod: %s)!", rec.Name, rec.ModName), sv.window)
+				rec, err := help.CopySaveAndChangeModForGame(game, s.Name, s.ModName, newName, newMod, sv.logger.Log)
+				fyne.Do(func() {
+					if err != nil {
+						dialog.ShowError(err, sv.window)
+						return
+					}
+					sv.selectedID = rec.ID
+					sv.Refresh()
+					dialog.ShowInformation("Save Copied", fmt.Sprintf("Save successfully copied to '%s' (mod: %s)!", rec.Name, rec.ModName), sv.window)
+				})
 			}()
 		},
 		sv.window,
@@ -553,13 +594,16 @@ func (sv *SavesView) deleteSelectedSave() {
 			if !confirm {
 				return
 			}
+			game := sv.game
 			go func() {
-				if err := help.DeleteSave(s.Name, s.ModName, sv.logger.Log); err != nil {
-					dialog.ShowError(err, sv.window)
+				if err := help.DeleteSaveForGame(game, s.Name, s.ModName, sv.logger.Log); err != nil {
+					fyne.Do(func() { dialog.ShowError(err, sv.window) })
 					return
 				}
-				sv.selectedID = -1
-				sv.Refresh()
+				fyne.Do(func() {
+					sv.selectedID = -1
+					sv.Refresh()
+				})
 			}()
 		},
 		sv.window,

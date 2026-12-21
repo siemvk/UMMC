@@ -4,9 +4,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
+
+// UseAPFSClone toggles experimental APFS Copy-on-Write clones (cp -c / cp -cR) on macOS.
+var UseAPFSClone = false
 
 // ExpandPath converts a leading "~" into the user's home directory.
 func ExpandPath(path string) string {
@@ -105,6 +110,20 @@ func CopyDir(srcDir, dstDir string, force bool) error {
 		}
 	}
 
+	if err := os.MkdirAll(filepath.Dir(dstDir), 0755); err != nil {
+		return fmt.Errorf("failed to create parent directory for %s: %w", dstDir, err)
+	}
+
+	// On macOS (APFS), try an instant Copy-on-Write clone so unchanged assets share disk blocks
+	// while every backup remains completely isolated. Fall back to a regular copy if unsupported.
+	dstInsideSrc := errSrc == nil && errDst == nil && strings.HasPrefix(absDst, absSrc+string(filepath.Separator))
+	if UseAPFSClone && runtime.GOOS == "darwin" && !dstInsideSrc {
+		if err := exec.Command("cp", "-cR", srcDir, dstDir).Run(); err == nil {
+			return nil
+		}
+		_ = os.RemoveAll(dstDir)
+	}
+
 	if err := os.MkdirAll(dstDir, srcInfo.Mode().Perm()); err != nil {
 		return fmt.Errorf("failed to create destination directory %s: %w", dstDir, err)
 	}
@@ -169,6 +188,13 @@ func copyFileContents(srcPath, dstPath string, mode os.FileMode) error {
 
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
 		return fmt.Errorf("failed to create parent directory for %s: %w", dstPath, err)
+	}
+
+	// On macOS (APFS), try a Copy-on-Write clone first (zero extra disk blocks for unchanged files).
+	if UseAPFSClone && runtime.GOOS == "darwin" {
+		if err := exec.Command("cp", "-cf", srcPath, dstPath).Run(); err == nil {
+			return os.Chmod(dstPath, mode.Perm())
+		}
 	}
 
 	dstFile, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode.Perm())
