@@ -44,9 +44,42 @@ if ! command -v go >/dev/null 2>&1; then
     exit 1
 fi
 
-# 2. Prepare app bundle directory
+# 2. Prepare app bundle directory (prefer an existing universal xdelta3 for universal builds)
+XDELTA_SRC=""
+TEMP_XDELTA=""
+if [ "$BUILD_UNIVERSAL" -eq 1 ] && [ -f "$MACOS_DIR/xdelta3" ] && command -v lipo >/dev/null 2>&1; then
+    EXISTING_ARCHS="$(lipo -archs "$MACOS_DIR/xdelta3" 2>/dev/null || true)"
+    if [[ "$EXISTING_ARCHS" == *"x86_64"* && "$EXISTING_ARCHS" == *"arm64"* ]]; then
+        TEMP_XDELTA="$(mktemp -t ummc_xdelta3_XXXXXX)"
+        cp "$MACOS_DIR/xdelta3" "$TEMP_XDELTA"
+        XDELTA_SRC="$TEMP_XDELTA"
+    fi
+fi
+if [ -z "$XDELTA_SRC" ]; then
+    XDELTA_SRC="$(command -v xdelta3 || true)"
+fi
+if [ -z "$XDELTA_SRC" ] && [ -f "/opt/homebrew/bin/xdelta3" ]; then
+    XDELTA_SRC="/opt/homebrew/bin/xdelta3"
+elif [ -z "$XDELTA_SRC" ] && [ -f "/usr/local/bin/xdelta3" ]; then
+    XDELTA_SRC="/usr/local/bin/xdelta3"
+fi
+if [ -z "$XDELTA_SRC" ] && [ -f "$MACOS_DIR/xdelta3" ]; then
+    TEMP_XDELTA="$(mktemp -t ummc_xdelta3_XXXXXX)"
+    cp "$MACOS_DIR/xdelta3" "$TEMP_XDELTA"
+    XDELTA_SRC="$TEMP_XDELTA"
+fi
+
 rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+
+if [ -n "$XDELTA_SRC" ]; then
+    echo "==> Bundling xdelta3 from $XDELTA_SRC..."
+    cp "$XDELTA_SRC" "$MACOS_DIR/xdelta3"
+    chmod +x "$MACOS_DIR/xdelta3"
+    [ -n "$TEMP_XDELTA" ] && rm -f "$TEMP_XDELTA"
+else
+    echo "Warning: xdelta3 not found; bundle will rely on system xdelta3." >&2
+fi
 
 # 3. Build Go executable (Universal binary via lipo for Apple Silicon + Intel)
 if [ "$BUILD_UNIVERSAL" -eq 1 ] && command -v lipo >/dev/null 2>&1; then

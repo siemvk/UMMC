@@ -279,15 +279,9 @@ func CheckSystemStatus() SystemStatus {
 		}
 	}
 
-	// Check xdelta3
-	if bin, err := exec.LookPath("xdelta3"); err == nil {
+	// Check xdelta3 (bundled next to executable, PATH, or Homebrew)
+	if bin, err := findXdelta(); err == nil {
 		status.XdeltaPath = bin
-		status.XdeltaAvailable = true
-	} else if _, err := os.Stat("/opt/homebrew/bin/xdelta3"); err == nil {
-		status.XdeltaPath = "/opt/homebrew/bin/xdelta3"
-		status.XdeltaAvailable = true
-	} else if _, err := os.Stat("/usr/local/bin/xdelta3"); err == nil {
-		status.XdeltaPath = "/usr/local/bin/xdelta3"
 		status.XdeltaAvailable = true
 	}
 

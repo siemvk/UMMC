@@ -13,6 +13,12 @@ func PatchFile(targetPath, patchPath string) error {
 }
 
 func findXdelta() (string, error) {
+	if exe, err := os.Executable(); err == nil {
+		bundled := filepath.Join(filepath.Dir(exe), "xdelta3")
+		if fi, err := os.Stat(bundled); err == nil && !fi.IsDir() {
+			return bundled, nil
+		}
+	}
 	if bin, err := exec.LookPath("xdelta3"); err == nil {
 		return bin, nil
 	}
